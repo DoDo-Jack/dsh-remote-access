@@ -142,16 +142,20 @@ export function apply(ctx, config = {}) {
         k === 'content-length' ||
         k === 'connection' ||
         k === 'accept-encoding' ||
-        k === 'cookie'
+        k === 'cookie' ||
+        k === 'origin' ||
+        k === 'referer'
       ) {
         continue
       }
       headers[key] = value
     }
     const base = origin()
+    // 必须覆盖成监听器自己的 authority：浏览器发来的 Origin 是 dsh.521toy.cn，
+    // 原样转发会被本机 DSH 的 Host/Origin 栅栏判 403。
     headers.cookie = ck
     headers.origin = base
-    if (headers.referer || headers.Referer) headers.referer = base + '/'
+    headers.referer = base + '/'
     const body = frame.body ? Buffer.from(String(frame.body), 'base64') : undefined
     const res = await fetch(url, {
       method: frame.method || 'GET',
