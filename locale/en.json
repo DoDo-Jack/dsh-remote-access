@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Remote access",
+    "description": "Connects this Harness to the Remote Harness relay so a phone browser can reach it. Replaces the old menu-bar client.",
+    "detail": "docs/DETAIL.md"
+  }
+}

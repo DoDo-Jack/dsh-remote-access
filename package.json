@@ -1,0 +1,28 @@
+{
+  "name": "@local/dsh-remote-access",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote access bridge: connect this Harness to the Remote Harness relay",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

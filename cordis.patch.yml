@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-remote-access
+      name: '@local/dsh-remote-access'
+      config: {}
