@@ -11,16 +11,22 @@
   代理到 `127.0.0.1:<port>`；
 - 不修改 Harness 的监听地址，不依赖 `--remote-debugging-port`。
 
-## 配置
+## 登录 / 配置
 
-插件启动时读取旧客户端留下的登录配置：
+打开 DSH 的 **设置 → 远程访问**，输入网站地址、用户名/手机号和密码，
+点「登录并连接」。插件会：
 
-```
-~/Library/Application Support/RemoteHarness/config.json
-```
+1. 用你的账号调用 `/_hub/api/login/password` 换 token；
+2. 用 token 查/建设备（`/_hub/api/devices`）；
+3. 把 `token` + `deviceId` 存到 `~/.dsh/dsh-remote-access.json`（0600）；
+4. 连上中继，手机设备列表里这台电脑变为在线。
 
-需要 `hub`、`token`、`deviceId` 三个字段。换账号或 token 过期后，
-重新登录一次旧客户端或改用后续版本的内置登录页，然后重载插件。
+**密码只用于这次登录，不会写盘。** 换账号、token 过期或换设备时，
+在同一页面重新登录即可；「断开」会清掉本地 token 并关闭中继连接。
+
+第一次升级时，如果新配置不存在，插件会把旧客户端
+`~/Library/Application Support/RemoteHarness/config.json` 里的
+`hub/token/deviceId/deviceName` 迁到新文件，之后就不再依赖旧客户端。
 
 ## 安装
 
@@ -39,6 +45,6 @@ dsh plugin --profile desktop add /path/to/dsh-remote-access
 
 ## 限制
 
-- 旧客户端退出后，本插件接管同一台设备；不能同时在线；
+- 插件和中继之间同一台设备只能有一个连接，旧客户端要退出；
 - 中继的「远程重启 Harness」会失败（插件本身就在 Harness 里）；
-- 本版本不含登录 UI，账号换绑需要更新配置文件。
+- 密码不保存，只保存中继 token；token 过期就在设置页重新登录。

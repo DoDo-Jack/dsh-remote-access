@@ -18,11 +18,17 @@
                                               └─ 本机 cookie 由 authenticatedUrl() 换取
 ```
 
+## 登录
+
+设置 → 远程访问：网站地址 + 用户名/手机号 + 密码。插件在 Host 侧换 token、
+查/建设备、保存 `~/.dsh/dsh-remote-access.json`（0600），再连中继。
+密码不落盘；token 过期就在同一页重新登录。
+
 ## 要求
 
 - DSH 版本包含 `webServer` 与 `connection` 服务（当前 Desktop / Web 组合都有）；
-- 旧客户端已经登录过，配置文件里有 `token` 和 `deviceId`；
-- 中继地址可出网访问。
+- 中继地址可出网访问；
+- 旧客户端的配置会在首次升级时自动迁移，之后可删。
 
 ## 排查
 
