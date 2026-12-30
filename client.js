@@ -71,21 +71,34 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [msg, setMsg] = React.useState('');
       const [ok, setOk] = React.useState(false);
+      // 已登录（配置里有 token + deviceId）时只显示账号卡片；只有点「切换账号」才展开表单。
+      const [editing, setEditing] = React.useState(false);
+      // 只把已保存的网站/设备名填进表单一次，之后轮询不再覆盖用户正在编辑的内容。
+      const seeded = React.useRef(false);
+
+      const applyStatus = React.useCallback((j) => {
+        setSt(j);
+        if (!seeded.current) {
+          seeded.current = true;
+          if (j && j.hub) setHub(j.hub);
+          if (j && j.device) setDevice(j.device);
+        }
+      }, []);
 
       const load = React.useCallback(async () => {
         try {
           const r = await fetch('/_remote-access/status', { cache: 'no-store' });
-          const j = await r.json();
-          setSt(j);
-          if (j.hub) setHub(j.hub);
-          if (j.device) setDevice(j.device);
+          applyStatus(await r.json());
         } catch {
           setMsg('读取插件状态失败');
         }
-      }, []);
+      }, [applyStatus]);
 
       React.useEffect(() => {
         load();
+        // 中继是异步连上的：轮询状态，避免「刚登录」和「已连接」两处说法打架。
+        const timer = setInterval(load, 5000);
+        return () => clearInterval(timer);
       }, [load]);
 
       const submit = async (e) => {
@@ -105,10 +118,12 @@ window.__ModuleLoader__.load({
             setMsg(j.error || '登录失败');
             return;
           }
-          setSt(j);
+          applyStatus(j);
+          setEditing(false);
           setOk(true);
-          setMsg('登录成功，中继已连接');
+          setMsg('登录成功');
           setPass('');
+          setUser('');
         } catch (e) {
           setMsg('网络错误：' + (e && e.message ? e.message : e));
         } finally {
@@ -124,8 +139,11 @@ window.__ModuleLoader__.load({
         try {
           const r = await fetch('/_remote-access/logout', { method: 'POST' });
           const j = await r.json().catch(() => ({}));
-          setSt(j);
-          setMsg('已断开');
+          applyStatus(j);
+          setEditing(false);
+          setUser('');
+          setPass('');
+          setMsg('已断开登录');
         } catch {
           setMsg('断开失败');
         } finally {
@@ -133,12 +151,14 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const configured = !!(st && st.configured);
+      const connected = !!(st && st.connected);
       const stateText = !st
         ? '读取中…'
-        : st.connected
+        : connected
           ? '已连接'
-          : st.configured
-            ? '未连接（中继离线）'
+          : configured
+            ? '未连接（等待中继重连）'
             : '未登录';
 
       return h(
@@ -148,7 +168,9 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.muted },
-          '用你网站上的账号登录；插件替你换 token、创建设备并连上中继。密码不会保存。',
+          configured
+            ? '这台机器已登录并绑定设备；手机浏览器打开同一个网站即可访问。'
+            : '用你网站上的账号登录；插件替你换 token、创建设备并连上中继。密码不会保存。',
         ),
         h(
           'div',
@@ -157,7 +179,7 @@ window.__ModuleLoader__.load({
             'div',
             { style: S.row },
             h('span', { style: S.muted }, '状态'),
-            h('b', null, stateText),
+            h('b', connected ? { style: S.ok } : null, stateText),
             st && st.hub ? h('span', { style: S.muted }, '· ' + st.hub) : null,
           ),
           st && st.device
@@ -166,73 +188,111 @@ window.__ModuleLoader__.load({
           st && st.error
             ? h('div', { style: S.msg }, String(st.error))
             : null,
-        ),
-        h(
-          'form',
-          { onSubmit: submit, style: S.card },
-          h(
-            Field,
-            { label: '网站' },
-            h('input', {
-              style: S.input,
-              value: hub,
-              onChange: (e) => setHub(e.target.value),
-              placeholder: 'https://dsh.521toy.cn',
-              autoCapitalize: 'none',
-              autoCorrect: 'off',
-              spellCheck: false,
-            }),
-          ),
-          h(
-            Field,
-            { label: '用户名 / 手机号' },
-            h('input', {
-              style: S.input,
-              value: user,
-              onChange: (e) => setUser(e.target.value),
-              autoCapitalize: 'none',
-              autoCorrect: 'off',
-              spellCheck: false,
-            }),
-          ),
-          h(
-            Field,
-            { label: '密码' },
-            h('input', {
-              style: S.input,
-              type: 'password',
-              value: pass,
-              onChange: (e) => setPass(e.target.value),
-            }),
-          ),
-          h(
-            Field,
-            { label: '设备名（可选）' },
-            h('input', {
-              style: S.input,
-              value: device,
-              onChange: (e) => setDevice(e.target.value),
-              placeholder: '例如：Z的Mac mini',
-            }),
-          ),
-          h(
-            'div',
-            { style: S.row },
-            h(
-              'button',
-              { type: 'submit', style: S.button, disabled: busy },
-              busy ? '登录中…' : '登录并连接',
-            ),
-            st && st.configured
-              ? h(
+          configured
+            ? h(
+                'div',
+                { style: S.row },
+                h(
                   'button',
-                  { type: 'button', style: S.ghost, onClick: logout, disabled: busy },
-                  '断开',
-                )
-              : null,
-          ),
+                  {
+                    type: 'button',
+                    style: S.ghost,
+                    onClick: () => {
+                      setMsg('');
+                      setOk(false);
+                      setEditing((v) => !v);
+                    },
+                    disabled: busy,
+                  },
+                  editing ? '取消切换' : '切换账号',
+                ),
+                h(
+                  'button',
+                  { type: 'button', style: { ...S.ghost, color: '#ff8a8a' }, onClick: logout, disabled: busy },
+                  busy ? '处理中…' : '断开登录',
+                ),
+              )
+            : null,
           msg ? h('div', { style: ok ? { ...S.msg, ...S.ok } : S.msg }, msg) : null,
         ),
+        (!configured || editing) &&
+          h(
+            'form',
+            { onSubmit: submit, style: S.card },
+            configured
+              ? h('div', { style: S.muted }, '用另一个账号登录会替换当前设备和登录状态。')
+              : null,
+            h(
+              Field,
+              { label: '网站' },
+              h('input', {
+                style: S.input,
+                value: hub,
+                onChange: (e) => setHub(e.target.value),
+                placeholder: 'https://dsh.521toy.cn',
+                autoCapitalize: 'none',
+                autoCorrect: 'off',
+                spellCheck: false,
+              }),
+            ),
+            h(
+              Field,
+              { label: '用户名 / 手机号' },
+              h('input', {
+                style: S.input,
+                value: user,
+                onChange: (e) => setUser(e.target.value),
+                autoCapitalize: 'none',
+                autoCorrect: 'off',
+                spellCheck: false,
+              }),
+            ),
+            h(
+              Field,
+              { label: '密码' },
+              h('input', {
+                style: S.input,
+                type: 'password',
+                value: pass,
+                onChange: (e) => setPass(e.target.value),
+              }),
+            ),
+            h(
+              Field,
+              { label: '设备名（可选）' },
+              h('input', {
+                style: S.input,
+                value: device,
+                onChange: (e) => setDevice(e.target.value),
+                placeholder: '例如：Z的Mac mini',
+              }),
+            ),
+            h(
+              'div',
+              { style: S.row },
+              h(
+                'button',
+                { type: 'submit', style: S.button, disabled: busy },
+                busy ? '登录中…' : '登录并连接',
+              ),
+              configured
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: S.ghost,
+                      onClick: () => {
+                        setEditing(false);
+                        setMsg('');
+                        setPass('');
+                      },
+                      disabled: busy,
+                    },
+                    '取消',
+                  )
+                : null,
+            ),
+          ),
       );
     }
 

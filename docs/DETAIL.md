@@ -15,7 +15,7 @@
 手机浏览器 ──HTTPS/WS──▶ 中继(/agent) ──▶ 插件（Harness Host 进程）
                                               │
                                               ├─ fetch/WS → 127.0.0.1:<Harness 端口>
-                                              └─ 本机 cookie 由 authenticatedUrl() 换取
+                                              └─ 本机鉴权：插件自注册 provider + 私有请求头
 ```
 
 ## 登录
@@ -24,9 +24,17 @@
 查/建设备、保存 `~/.dsh/dsh-remote-access.json`（0600），再连中继。
 密码不落盘；token 过期就在同一页重新登录。
 
+登录成功后这一栏只显示状态卡片（网站、设备、是否已连上中继），不再摆着登录表单；
+要换账号点「切换账号」，要清掉本机 token 点「断开登录」。
+
+本机鉴权改由插件自己负责：启动时用 `ctx.connection.createPeer()` 建一个 owner Peer，
+并 `ctx.connection.authentication.register()` 注册一个只认私有请求头
+`x-dsh-remote-access`（每进程随机，不出本机）的校验器；转发手机请求时带上它。
+DSH 0.3 起 `ctx.connection.authenticatedUrl()` 已移除，不要再依赖。
+
 ## 要求
 
-- DSH 版本包含 `webServer` 与 `connection` 服务（当前 Desktop / Web 组合都有）；
+- DSH 版本包含 `webServer`、`connection`、`connection.authentication` 服务（0.3 及以上的 Desktop / Web 组合都有）；
 - 中继地址可出网访问；
 - 旧客户端的配置会在首次升级时自动迁移，之后可删。
 

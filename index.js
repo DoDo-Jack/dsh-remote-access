@@ -1,14 +1,19 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import WebSocket from 'ws'
 
 export const name = 'dsh-remote-access'
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'connection', 'connection.authentication']
 
 const DEFAULT_HUB = 'https://dsh.521toy.cn'
 const CONFIG = join(homedir(), '.dsh', 'dsh-remote-access.json')
 const LEGACY = join(homedir(), 'Library/Application Support/RemoteHarness/config.json')
+// DSH 0.3 起 ctx.connection 不再提供 authenticatedUrl：插件改为注册自己的
+// 凭据校验器（connection.authentication.register），并用这个私有请求头把
+// 本进程的一个 owner Peer 借给中继转发进来的请求。
+const AUTH_HEADER = 'x-dsh-remote-access'
 
 const trimSlash = (s) => String(s || '').replace(/\/+$/, '')
 const b64 = (buf) => Buffer.from(buf).toString('base64')
@@ -51,10 +56,19 @@ export function apply(ctx, config = {}) {
   let retry = 3000
   let retryTimer = null
   let lastError = ''
-  let cookieJar = ''
-  let cookieAt = 0
-  let cookiePromise = null
   const localSockets = new Map()
+
+  const secret = randomBytes(32).toString('base64url')
+  const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
+  ctx.connection.authentication.register({
+    authenticate(request) {
+      const headers = request?.headers
+      const value = typeof headers?.get === 'function'
+        ? headers.get(AUTH_HEADER)
+        : headers?.[AUTH_HEADER]
+      return value === secret ? peer : undefined
+    },
+  })
 
   const localOrigin = () => {
     try {
@@ -92,49 +106,6 @@ export function apply(ctx, config = {}) {
     return base + (p.startsWith('/') ? p : '/' + p)
   }
 
-  const absorbCookies = (res) => {
-    let list = []
-    if (typeof res.headers.getSetCookie === 'function') {
-      list = res.headers.getSetCookie()
-    } else {
-      const raw = res.headers.get('set-cookie')
-      if (raw) list = [raw]
-    }
-    const jar = list
-      .map((v) => String(v).split(';')[0].trim())
-      .filter((v) => v.startsWith('dsh-'))
-    if (jar.length) {
-      cookieJar = jar.join('; ')
-      cookieAt = Date.now()
-    }
-  }
-
-  const refreshCookie = async () => {
-    if (cookiePromise) return cookiePromise
-    cookiePromise = (async () => {
-      const base = localOrigin()
-      if (!base) throw new Error('本地 Harness 没在运行')
-      const authed = ctx.connection.authenticatedUrl(base + '/')
-      const res = await fetch(authed, {
-        redirect: 'manual',
-        headers: { accept: 'text/html' },
-      })
-      absorbCookies(res)
-      if (!cookieJar) throw new Error('拿不到本地登录 cookie (status ' + res.status + ')')
-      return cookieJar
-    })().finally(() => {
-      cookiePromise = null
-    })
-    return cookiePromise
-  }
-
-  const cookie = async (force = false) => {
-    if (!force && cookieJar && Date.now() - cookieAt < 10 * 60 * 1000) {
-      return cookieJar
-    }
-    return refreshCookie()
-  }
-
   const cleanResponseHeaders = (res) => {
     const out = {}
     res.headers.forEach((value, key) => {
@@ -153,8 +124,7 @@ export function apply(ctx, config = {}) {
     return out
   }
 
-  const fetchLocal = async (frame, forceCookie) => {
-    const ck = await cookie(forceCookie)
+  const fetchLocal = async (frame) => {
     const url = localUrl(frame.path)
     if (!url) throw new Error('本地 Harness 没在运行')
     const headers = {}
@@ -166,6 +136,7 @@ export function apply(ctx, config = {}) {
         k === 'connection' ||
         k === 'accept-encoding' ||
         k === 'cookie' ||
+        k === AUTH_HEADER ||
         k === 'origin' ||
         k === 'referer'
       ) {
@@ -175,9 +146,10 @@ export function apply(ctx, config = {}) {
     }
     const base = localOrigin()
     // 浏览器发来的 Origin 是 dsh.521toy.cn，原样转发会被本机 Host/Origin 栅栏判 403。
-    headers.cookie = ck
     headers.origin = base
     headers.referer = base + '/'
+    // 本机 0.3 的鉴权是 Connection 的 AuthenticationProvider：带上插件自己的凭据头。
+    headers[AUTH_HEADER] = secret
     const body = frame.body ? Buffer.from(String(frame.body), 'base64') : undefined
     const res = await fetch(url, {
       method: frame.method || 'GET',
@@ -185,21 +157,13 @@ export function apply(ctx, config = {}) {
       body,
       redirect: 'manual',
     })
-    absorbCookies(res)
     return res
   }
 
   const forwardHTTP = async (frame) => {
     const id = frame.id
     try {
-      let res = await fetchLocal(frame, false)
-      if (res.status === 401 || res.status === 302 || res.status === 303) {
-        try {
-          res = await fetchLocal(frame, true)
-        } catch {
-          /* keep the first response */
-        }
-      }
+      const res = await fetchLocal(frame)
       const body = Buffer.from(await res.arrayBuffer())
       send({
         t: 'res',
@@ -229,12 +193,11 @@ export function apply(ctx, config = {}) {
     try {
       const base = localOrigin()
       if (!base) throw new Error('本地 Harness 没在运行')
-      const ck = await cookie(false)
       const path = String(frame.path || '/')
       const url =
         base.replace(/^http/i, 'ws') + (path.startsWith('/') ? path : '/' + path)
       const ws = new WebSocket(url, {
-        headers: { Cookie: ck, Origin: base },
+        headers: { [AUTH_HEADER]: secret, Origin: base },
         maxPayload: 64 << 20,
         perMessageDeflate: false,
       })
